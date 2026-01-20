@@ -35,7 +35,8 @@ const Slider = ({
   min,
   max,
   step,
-  onChange
+  onChange,
+  tooltip
 }: {
   label: string;
   value: number;
@@ -43,10 +44,11 @@ const Slider = ({
   max: number;
   step: number;
   onChange: (value: number) => void;
+  tooltip?: string;
 }) => (
   <div className="mb-3">
     <div className="flex justify-between text-xs text-gray-300 mb-1">
-      <label>{label}</label>
+      <label title={tooltip}>{label}</label>
       <span className="text-gray-400">{value.toFixed(step < 1 ? 2 : 0)}</span>
     </div>
     <input
@@ -57,6 +59,7 @@ const Slider = ({
       value={value}
       onChange={(e) => onChange(parseFloat(e.target.value))}
       className="w-full h-1 bg-gray-700 rounded-lg appearance-none cursor-pointer slider"
+      title={tooltip}
     />
   </div>
 );
@@ -64,20 +67,23 @@ const Slider = ({
 const ColorPicker = ({
   label,
   value,
-  onChange
+  onChange,
+  tooltip
 }: {
   label: string;
   value: [number, number, number];
   onChange: (value: [number, number, number]) => void;
+  tooltip?: string;
 }) => (
   <div className="mb-3">
-    <label className="block text-xs text-gray-300 mb-1">{label}</label>
+    <label className="block text-xs text-gray-300 mb-1" title={tooltip}>{label}</label>
     <div className="flex gap-2 items-center">
       <input
         type="color"
         value={rgbToHex(value)}
         onChange={(e) => onChange(hexToRgb(e.target.value))}
         className="w-12 h-8 rounded cursor-pointer bg-gray-700 border border-gray-600"
+        title={tooltip}
       />
       <span className="text-xs text-gray-400 font-mono">
         RGB({Math.round(value[0] * 255)}, {Math.round(value[1] * 255)}, {Math.round(value[2] * 255)})
@@ -89,19 +95,22 @@ const ColorPicker = ({
 const NumberInput = ({
   label,
   value,
-  onChange
+  onChange,
+  tooltip
 }: {
   label: string;
   value: number;
   onChange: (value: number) => void;
+  tooltip?: string;
 }) => (
   <div className="mb-3">
-    <label className="block text-xs text-gray-300 mb-1">{label}</label>
+    <label className="block text-xs text-gray-300 mb-1" title={tooltip}>{label}</label>
     <input
       type="number"
       value={value}
       onChange={(e) => onChange(parseFloat(e.target.value) || 0)}
       className="w-full px-2 py-1 text-sm bg-gray-700 border border-gray-600 rounded text-white"
+      title={tooltip}
     />
   </div>
 );
@@ -110,19 +119,22 @@ const Select = ({
   label,
   value,
   options,
-  onChange
+  onChange,
+  tooltip
 }: {
   label: string;
   value: string;
   options: { label: string; value: string }[];
   onChange: (value: string) => void;
+  tooltip?: string;
 }) => (
   <div className="mb-3">
-    <label className="block text-xs text-gray-300 mb-1">{label}</label>
+    <label className="block text-xs text-gray-300 mb-1" title={tooltip}>{label}</label>
     <select
       value={value}
       onChange={(e) => onChange(e.target.value)}
       className="w-full px-2 py-1 text-sm bg-gray-700 border border-gray-600 rounded text-white"
+      title={tooltip}
     >
       {options.map(opt => (
         <option key={opt.value} value={opt.value}>{opt.label}</option>
@@ -145,6 +157,7 @@ const NoiseLayerControls = ({ layer, index, updateLayer }: {
         { label: 'FBM (Fractal Brownian Motion)', value: 'fbm' },
         { label: 'Ridged', value: 'ridged' }
       ]}
+      tooltip="Noise algorithm: FBM creates smooth flowing clouds, Ridged creates sharp mountain-like features"
       onChange={(value) => updateLayer(index, { noiseType: value as 'fbm' | 'ridged' })}
     />
 
@@ -154,6 +167,7 @@ const NoiseLayerControls = ({ layer, index, updateLayer }: {
       min={1}
       max={8}
       step={1}
+      tooltip="Number of noise layers (iterations). Higher values add more detail but reduce performance"
       onChange={(value) => updateLayer(index, { octaves: value })}
     />
 
@@ -163,6 +177,7 @@ const NoiseLayerControls = ({ layer, index, updateLayer }: {
       min={1.0}
       max={4.0}
       step={0.1}
+      tooltip="Frequency multiplier between octaves. Higher values create more varied detail"
       onChange={(value) => updateLayer(index, { lacunarity: value })}
     />
 
@@ -172,6 +187,7 @@ const NoiseLayerControls = ({ layer, index, updateLayer }: {
       min={0.0}
       max={1.0}
       step={0.01}
+      tooltip="Amplitude persistence between octaves. Controls how much each layer contributes"
       onChange={(value) => updateLayer(index, { gain: value })}
     />
 
@@ -181,18 +197,21 @@ const NoiseLayerControls = ({ layer, index, updateLayer }: {
       min={0.1}
       max={10.0}
       step={0.1}
+      tooltip="Initial noise frequency/scale. Higher values create smaller, more frequent features"
       onChange={(value) => updateLayer(index, { noiseScale: value })}
     />
 
     <ColorPicker
       label="Inner Color"
       value={layer.innerColor || [0.3, 0.5, 0.8]}
+      tooltip="Color for bright/high noise areas"
       onChange={(value) => updateLayer(index, { innerColor: value })}
     />
 
     <ColorPicker
       label="Outer Color"
       value={layer.outerColor || [0.1, 0.0, 0.2]}
+      tooltip="Color for dark/low noise areas"
       onChange={(value) => updateLayer(index, { outerColor: value })}
     />
 
@@ -202,6 +221,7 @@ const NoiseLayerControls = ({ layer, index, updateLayer }: {
       min={0.0}
       max={0.1}
       step={0.001}
+      tooltip="Random noise to reduce banding artifacts (visible color bands)"
       onChange={(value) => updateLayer(index, { ditherAmt: value })}
     />
 
@@ -211,6 +231,7 @@ const NoiseLayerControls = ({ layer, index, updateLayer }: {
       min={0.0}
       max={1.0}
       step={0.01}
+      tooltip="Threshold that removes details below a cutoff point"
       onChange={(value) => updateLayer(index, { shelfAmt: value })}
     />
 
@@ -220,6 +241,7 @@ const NoiseLayerControls = ({ layer, index, updateLayer }: {
       min={0.1}
       max={5.0}
       step={0.1}
+      tooltip="Contrast adjustment. Higher values increase contrast between light and dark areas"
       onChange={(value) => updateLayer(index, { powerAmt: value })}
     />
 
@@ -230,6 +252,7 @@ const NoiseLayerControls = ({ layer, index, updateLayer }: {
         min={0.0}
         max={2.0}
         step={0.1}
+        tooltip="Controls the ridge pattern in ridged noise. Affects where peaks are created"
         onChange={(value) => updateLayer(index, { offset: value })}
       />
     )}
@@ -240,6 +263,7 @@ const NoiseLayerControls = ({ layer, index, updateLayer }: {
       min={10.0}
       max={200.0}
       step={1.0}
+      tooltip="Sphere radius. Affects the scale of the geometry"
       onChange={(value) => updateLayer(index, { radius: value })}
     />
   </>
@@ -254,6 +278,7 @@ const BillboardLayerControls = ({ layer, index, updateLayer }: {
     <NumberInput
       label="Number of Billboards"
       value={layer.numBillboards || 1000}
+      tooltip="Number of billboard sprites to generate. More billboards = more detail but slower performance"
       onChange={(value) => updateLayer(index, { numBillboards: value })}
     />
 
@@ -263,6 +288,7 @@ const BillboardLayerControls = ({ layer, index, updateLayer }: {
       min={0.1}
       max={2.0}
       step={0.1}
+      tooltip="Minimum size of billboards in the layer"
       onChange={(value) => updateLayer(index, { minSize: value })}
     />
 
@@ -272,18 +298,21 @@ const BillboardLayerControls = ({ layer, index, updateLayer }: {
       min={0.1}
       max={2.0}
       step={0.1}
+      tooltip="Maximum size of billboards. Larger values create bigger visual elements"
       onChange={(value) => updateLayer(index, { maxSize: value })}
     />
 
     <ColorPicker
       label="Near Color"
       value={layer.nearColor || [1.0, 1.0, 1.0]}
+      tooltip="Color of billboards closer to the camera"
       onChange={(value) => updateLayer(index, { nearColor: value })}
     />
 
     <ColorPicker
       label="Far Color"
       value={layer.farColor || [1.0, 1.0, 1.0]}
+      tooltip="Color of billboards farther from the camera"
       onChange={(value) => updateLayer(index, { farColor: value })}
     />
 
@@ -293,6 +322,7 @@ const BillboardLayerControls = ({ layer, index, updateLayer }: {
       min={0.1}
       max={5.0}
       step={0.1}
+      tooltip="Exponent for color distribution. Higher values concentrate colors more"
       onChange={(value) => updateLayer(index, { hdrPower: value })}
     />
 
@@ -302,6 +332,7 @@ const BillboardLayerControls = ({ layer, index, updateLayer }: {
       min={0.1}
       max={5.0}
       step={0.1}
+      tooltip="Brightness multiplier. Higher values make billboards brighter and more visible"
       onChange={(value) => updateLayer(index, { hdrMultiplier: value })}
     />
 
@@ -311,6 +342,7 @@ const BillboardLayerControls = ({ layer, index, updateLayer }: {
       min={10.0}
       max={200.0}
       step={1.0}
+      tooltip="Sphere radius. Affects the scale of the geometry"
       onChange={(value) => updateLayer(index, { radius: value })}
     />
   </>
@@ -325,6 +357,7 @@ const PointLayerControls = ({ layer, index, updateLayer }: {
     <NumberInput
       label="Number of Points"
       value={layer.numPoints || 5000}
+      tooltip="Number of point particles. More points = denser distribution but slower performance"
       onChange={(value) => updateLayer(index, { numPoints: value })}
     />
 
@@ -334,18 +367,21 @@ const PointLayerControls = ({ layer, index, updateLayer }: {
       min={0.5}
       max={5.0}
       step={0.1}
+      tooltip="Size of each point in pixels. Larger values create bigger, more visible points"
       onChange={(value) => updateLayer(index, { pointSize: value })}
     />
 
     <ColorPicker
       label="Near Color"
       value={layer.nearColor || [1.0, 1.0, 1.0]}
+      tooltip="Color of points closer to the camera"
       onChange={(value) => updateLayer(index, { nearColor: value })}
     />
 
     <ColorPicker
       label="Far Color"
       value={layer.farColor || [1.0, 1.0, 1.0]}
+      tooltip="Color of points farther from the camera"
       onChange={(value) => updateLayer(index, { farColor: value })}
     />
 
@@ -355,6 +391,7 @@ const PointLayerControls = ({ layer, index, updateLayer }: {
       min={0.1}
       max={5.0}
       step={0.1}
+      tooltip="Exponent for color distribution. Higher values concentrate colors more"
       onChange={(value) => updateLayer(index, { hdrPower: value })}
     />
 
@@ -364,6 +401,7 @@ const PointLayerControls = ({ layer, index, updateLayer }: {
       min={0.1}
       max={5.0}
       step={0.1}
+      tooltip="Brightness multiplier. Higher values make points brighter and more visible"
       onChange={(value) => updateLayer(index, { hdrMultiplier: value })}
     />
 
@@ -373,6 +411,7 @@ const PointLayerControls = ({ layer, index, updateLayer }: {
       min={10.0}
       max={200.0}
       step={1.0}
+      tooltip="Sphere radius. Affects the scale of the geometry"
       onChange={(value) => updateLayer(index, { radius: value })}
     />
   </>
