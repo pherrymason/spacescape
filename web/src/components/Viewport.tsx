@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useCallback } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
 import { OrbitControls } from '@react-three/drei';
 import { useSceneStore } from '../store/sceneStore';
@@ -9,7 +9,8 @@ import PointLayer from '../engine/layers/PointLayer';
 import * as THREE from 'three';
 
 interface LayerInstance {
-  index: number;
+  id: string; // Unique ID based on layer config
+  type: string;
   layer: NoiseLayer | BillboardLayer | PointLayer;
   mesh: THREE.Mesh | THREE.Points | THREE.Object3D;
 }
@@ -19,6 +20,7 @@ const ViewportContent = () => {
   const { setScene } = useScene();
   const { layers } = useSceneStore();
   const layerInstancesRef = useRef<Map<number, LayerInstance>>(new Map());
+  const updateCounterRef = useRef(0);
 
   // Set scene in context when component mounts
   useEffect(() => {
@@ -27,7 +29,9 @@ const ViewportContent = () => {
   }, [scene, setScene]);
 
   useEffect(() => {
-    // Async function to handle layer creation/updates
+    // Increment counter to track this update cycle
+    const currentUpdateId = ++updateCounterRef.current;
+
     const updateLayers = async () => {
       // Create a set of current layer indices from store
       const currentIndices = new Set(layers.map((_layer, index: number) => index));
@@ -49,12 +53,30 @@ const ViewportContent = () => {
         }
       });
 
-      // Create or update layers
+      // Process each layer
       for (let index = 0; index < layers.length; index++) {
+        // Check if this update cycle is still current
+        if (updateCounterRef.current !== currentUpdateId) {
+          console.log(`[Viewport] Update ${currentUpdateId} aborted - newer update exists`);
+          return; // Abort if a newer update has started
+        }
+
         const layerConfig = layers[index];
         const existing = layerInstancesRef.current.get(index);
 
-        if (!existing) {
+        console.log(`[Viewport] Processing layer ${index}: type=${layerConfig.type}, existing=${existing?.type || 'none'}, enabled=${layerConfig.enabled}`);
+
+        // Check if the existing layer type matches the config type
+        if (existing && existing.type !== layerConfig.type) {
+          // Type changed - remove old layer and create new one
+          scene.remove(existing.mesh);
+          existing.layer.dispose();
+          layerInstancesRef.current.delete(index);
+        }
+
+        const current = layerInstancesRef.current.get(index);
+
+        if (!current) {
           // Create new layer based on type
           let layer: NoiseLayer | BillboardLayer | PointLayer;
           let mesh: THREE.Mesh | THREE.Points | THREE.Object3D;
@@ -89,6 +111,12 @@ const ViewportContent = () => {
               radius: layerConfig.radius,
             });
             mesh = await layer.build();
+
+            // Check again after async operation
+            if (updateCounterRef.current !== currentUpdateId) {
+              layer.dispose();
+              return;
+            }
           } else if (layerConfig.type === 'point') {
             layer = new PointLayer({
               numPoints: layerConfig.numPoints,
@@ -102,22 +130,25 @@ const ViewportContent = () => {
             });
             mesh = layer.build();
           } else {
-            continue; // Unknown layer type
+            continue;
           }
 
           scene.add(mesh);
           mesh.visible = layerConfig.enabled;
 
           layerInstancesRef.current.set(index, {
-            index,
+            id: `${layerConfig.type}-${index}`,
+            type: layerConfig.type,
             layer,
             mesh,
           });
         } else {
-          // Update existing layer
-          const layerInstance = existing.layer;
+          // Update existing layer - only if types match
+          const layerInstance = current.layer;
 
           if (layerConfig.type === 'noise' && layerInstance instanceof NoiseLayer) {
+            const oldMesh = current.mesh;
+
             layerInstance.update({
               noiseType: layerConfig.noiseType,
               octaves: layerConfig.octaves,
@@ -132,7 +163,19 @@ const ViewportContent = () => {
               offset: layerConfig.offset,
               radius: layerConfig.radius,
             });
+
+            const newMesh = layerInstance.getMesh();
+            if (newMesh !== oldMesh) {
+              scene.remove(oldMesh);
+              scene.add(newMesh);
+              current.mesh = newMesh;
+            }
+            current.mesh.visible = layerConfig.enabled;
+
           } else if (layerConfig.type === 'billboard' && layerInstance instanceof BillboardLayer) {
+            console.log(`[Viewport] Updating billboard layer ${index}`);
+            const oldMesh = current.mesh;
+
             await layerInstance.update({
               numBillboards: layerConfig.numBillboards,
               minSize: layerConfig.minSize,
@@ -143,7 +186,29 @@ const ViewportContent = () => {
               hdrMultiplier: layerConfig.hdrMultiplier,
               radius: layerConfig.radius,
             });
+
+            // Check again after async operation
+            if (updateCounterRef.current !== currentUpdateId) {
+              return;
+            }
+
+            const newMesh = await layerInstance.getMesh();
+
+            if (updateCounterRef.current !== currentUpdateId) {
+              return;
+            }
+
+            if (newMesh !== oldMesh) {
+              scene.remove(oldMesh);
+              scene.add(newMesh);
+              current.mesh = newMesh;
+            }
+            current.mesh.visible = layerConfig.enabled;
+
           } else if (layerConfig.type === 'point' && layerInstance instanceof PointLayer) {
+            console.log(`[Viewport] Updating point layer ${index}`);
+            const oldMesh = current.mesh;
+
             layerInstance.update({
               numPoints: layerConfig.numPoints,
               pointSize: layerConfig.pointSize,
@@ -153,25 +218,24 @@ const ViewportContent = () => {
               hdrMultiplier: layerConfig.hdrMultiplier,
               radius: layerConfig.radius,
             });
-          }
 
-          // Update visibility
-          existing.mesh.visible = layerConfig.enabled;
+            const newMesh = layerInstance.getMesh();
+            if (newMesh !== oldMesh) {
+              scene.remove(oldMesh);
+              scene.add(newMesh);
+              current.mesh = newMesh;
+            }
+            current.mesh.visible = layerConfig.enabled;
+          }
         }
       }
     };
 
     updateLayers();
-
-    // Cleanup function
-    return () => {
-      // Resources will be cleaned up when the component unmounts
-    };
   }, [layers, scene]);
 
   return (
     <>
-      {/* No lighting needed - we're inside a skybox viewing emissive materials */}
       <OrbitControls
         enableDamping={true}
         dampingFactor={0.05}
@@ -189,9 +253,9 @@ export const Viewport = () => {
     <div className="flex-1 bg-black">
       <Canvas
         camera={{
-          position: [0, 0, 0.1], // Camera very close to origin, inside the skybox
+          position: [0, 0, 0.1],
           fov: 75,
-          near: 0.01,  // Very close near plane to avoid clipping
+          near: 0.01,
           far: 1000
         }}
         gl={{
@@ -201,7 +265,7 @@ export const Viewport = () => {
           toneMappingExposure: 1.0
         }}
         onCreated={({ gl }) => {
-          gl.setClearColor(0x000000, 1); // Black background like space
+          gl.setClearColor(0x000000, 1);
         }}
       >
         <ViewportContent />

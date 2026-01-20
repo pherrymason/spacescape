@@ -98,8 +98,8 @@ export const useSceneStore = create<SceneState>((set) => ({
     } else if (type === 'billboard') {
       Object.assign(newLayer, {
         numBillboards: 1000,
-        minSize: 0.2,
-        maxSize: 0.5,
+        minSize: 2.0,
+        maxSize: 5.0,
         nearColor: [1.0, 1.0, 1.0] as [number, number, number],
         farColor: [1.0, 1.0, 1.0] as [number, number, number],
         hdrPower: 1.0,

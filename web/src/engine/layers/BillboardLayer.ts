@@ -1,17 +1,16 @@
 /**
  * BillboardLayer - Star Field Billboard Renderer
  *
- * This class renders billboard sprites (stars) uniformly distributed on a sphere.
- * Billboards always face the camera and support size/color variation based on distance,
- * texture mapping, HDR rendering, and various blending modes.
+ * This class renders true billboard sprites (camera-facing quads) uniformly distributed on a sphere.
+ * Unlike PointLayer which renders pixel points, billboards are textured quads with physical size
+ * in 3D space that always face the camera.
  *
  * Based on the Spacescape C++ implementation (SpacescapeLayerBillboards.cpp).
+ * Uses instanced geometry with explicit UVs, matching the original Ogre BillboardSet behavior.
  */
 
 import * as THREE from 'three';
 import { generateUniformSpherePoints } from '../../utils/geometry';
-import vertexShader from '../shaders/billboard.vert.glsl?raw';
-import fragmentShader from '../shaders/billboard.frag.glsl?raw';
 
 /**
  * Configuration options for BillboardLayer
@@ -49,17 +48,12 @@ export interface BillboardLayerConfig {
   enabled?: boolean;
 }
 
-/**
- * Default configuration values
- */
-const DEFAULT_CONFIG: Required<Omit<BillboardLayerConfig, 'texture'>> & {
-  texture: string;
-} = {
+const DEFAULT_CONFIG: Required<Omit<BillboardLayerConfig, 'texture'>> & { texture: string } = {
   numBillboards: 1000,
-  minSize: 0.2,
-  maxSize: 0.5,
+  minSize: 2.0,
+  maxSize: 5.0,
   seed: 0,
-  texture: '', // Will be set to a default white circle texture
+  texture: '/textures/default-billboard.png',
   sourceBlendFactor: THREE.OneFactor,
   destBlendFactor: THREE.OneFactor,
   nearColor: [1.0, 1.0, 1.0],
@@ -71,27 +65,56 @@ const DEFAULT_CONFIG: Required<Omit<BillboardLayerConfig, 'texture'>> & {
 };
 
 /**
- * BillboardLayer Class
- *
- * Renders camera-facing billboards (sprites) distributed on a sphere surface.
- * Ideal for star fields, particle clouds, and distant objects.
+ * Vertex shader for instanced billboard quads
+ * Generates camera-facing quads using view matrix vectors
  */
+const billboardVertexShader = `
+attribute vec3 instancePosition;
+attribute float instanceSize;
+attribute vec3 instanceColor;
+
+varying vec3 vColor;
+varying vec2 vUv;
+
+void main() {
+  vColor = instanceColor;
+  vUv = uv;
+
+  // Get camera right and up vectors from view matrix
+  vec3 cameraRight = vec3(viewMatrix[0][0], viewMatrix[1][0], viewMatrix[2][0]);
+  vec3 cameraUp = vec3(viewMatrix[0][1], viewMatrix[1][1], viewMatrix[2][1]);
+
+  // position.xy contains quad corner offsets (-0.5 to 0.5)
+  vec3 worldPosition = instancePosition
+    + cameraRight * position.x * instanceSize
+    + cameraUp * position.y * instanceSize;
+
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(worldPosition, 1.0);
+}
+`;
+
+/**
+ * Fragment shader for billboards - uses explicit UVs like the original
+ */
+const billboardFragmentShader = `
+uniform sampler2D uTexture;
+varying vec3 vColor;
+varying vec2 vUv;
+
+void main() {
+  vec4 texColor = texture2D(uTexture, vUv);
+  gl_FragColor = vec4(texColor.rgb * vColor, texColor.a);
+}
+`;
+
 export class BillboardLayer {
-  private config: Required<Omit<BillboardLayerConfig, 'texture'>> & {
-    texture: string | THREE.Texture;
-  };
+  private config: Required<Omit<BillboardLayerConfig, 'texture'>> & { texture: string | THREE.Texture };
   private material: THREE.ShaderMaterial | null = null;
-  private points: THREE.Points | null = null;
-  private geometry: THREE.BufferGeometry | null = null;
+  private mesh: THREE.Mesh | null = null;
+  private geometry: THREE.InstancedBufferGeometry | null = null;
   private textureObject: THREE.Texture | null = null;
 
-  /**
-   * Create a new BillboardLayer
-   *
-   * @param config Configuration options for the billboard layer
-   */
   constructor(config: BillboardLayerConfig = {}) {
-    // Merge provided config with defaults
     this.config = {
       ...DEFAULT_CONFIG,
       ...config,
@@ -99,107 +122,83 @@ export class BillboardLayer {
     };
   }
 
-  /**
-   * Create a default circular billboard texture
-   * This creates a simple white circle with soft edges
-   */
   private createDefaultTexture(): THREE.Texture {
+    const size = 128;
     const canvas = document.createElement('canvas');
-    canvas.width = 64;
-    canvas.height = 64;
-    const ctx = canvas.getContext('2d');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d')!;
 
-    if (!ctx) {
-      throw new Error('Failed to create 2D context for default texture');
-    }
+    const center = size / 2;
 
-    // Create radial gradient for soft circular billboard
-    const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+    // Create a soft glow texture like the original Spacescape
+    // Multiple layers for a more realistic star glow
+    const gradient = ctx.createRadialGradient(center, center, 0, center, center, center);
+
+    // Bright core that falls off quickly, then a soft halo
     gradient.addColorStop(0, 'rgba(255, 255, 255, 1)');
-    gradient.addColorStop(0.5, 'rgba(255, 255, 255, 0.5)');
+    gradient.addColorStop(0.1, 'rgba(255, 255, 255, 0.8)');
+    gradient.addColorStop(0.2, 'rgba(255, 255, 255, 0.5)');
+    gradient.addColorStop(0.4, 'rgba(255, 255, 255, 0.2)');
+    gradient.addColorStop(0.6, 'rgba(255, 255, 255, 0.08)');
+    gradient.addColorStop(0.8, 'rgba(255, 255, 255, 0.02)');
     gradient.addColorStop(1, 'rgba(255, 255, 255, 0)');
 
     ctx.fillStyle = gradient;
-    ctx.fillRect(0, 0, 64, 64);
+    ctx.fillRect(0, 0, size, size);
 
     const texture = new THREE.CanvasTexture(canvas);
     texture.needsUpdate = true;
-
     return texture;
   }
 
-  /**
-   * Load or get the texture for billboards
-   */
   private async loadTexture(): Promise<THREE.Texture> {
     if (typeof this.config.texture === 'string') {
       if (this.config.texture === '') {
-        // Create default texture
-        return this.createDefaultTexture();
-      } else {
-        // Load texture from URL
-        const loader = new THREE.TextureLoader();
-        return await loader.loadAsync(this.config.texture);
+        // Use default billboard texture
+        try {
+          return await new THREE.TextureLoader().loadAsync('/textures/default-billboard.png');
+        } catch {
+          // Fallback to generated texture if file not found
+          return this.createDefaultTexture();
+        }
       }
-    } else {
-      // Use provided texture object
-      return this.config.texture;
+      return await new THREE.TextureLoader().loadAsync(this.config.texture);
     }
+    return this.config.texture;
   }
 
-  /**
-   * Normalize color to [r, g, b] array format
-   */
-  private normalizeColor(
-    color: THREE.Color | [number, number, number]
-  ): [number, number, number] {
-    if (color instanceof THREE.Color) {
-      return color.toArray() as [number, number, number];
-    }
-    return color;
+  private normalizeColor(color: THREE.Color | [number, number, number]): [number, number, number] {
+    return color instanceof THREE.Color ? color.toArray() as [number, number, number] : color;
   }
 
-  /**
-   * Build the billboard geometry and material
-   * This creates the actual renderable object
-   *
-   * @returns Promise<THREE.Points> Points object ready to be added to a scene
-   */
-  public async build(): Promise<THREE.Points> {
-    if (this.points) {
-      return this.points;
-    }
+  public async build(): Promise<THREE.Mesh> {
+    if (this.mesh) return this.mesh;
 
-    // Generate uniform random points on sphere
     const positions = generateUniformSpherePoints(
       this.config.numBillboards,
       this.config.radius,
       this.config.seed
     );
 
-    // Create buffer geometry
-    this.geometry = new THREE.BufferGeometry();
+    // Create base quad geometry (1x1 centered at origin)
+    const baseGeometry = new THREE.PlaneGeometry(1, 1);
+    this.geometry = new THREE.InstancedBufferGeometry();
+    // Clone attributes to avoid sharing references between instances
+    this.geometry.index = baseGeometry.index ? baseGeometry.index.clone() : null;
+    this.geometry.setAttribute('position', baseGeometry.attributes.position.clone());
+    this.geometry.setAttribute('uv', baseGeometry.attributes.uv.clone());
+    baseGeometry.dispose();
 
-    // Position attribute
-    const positionArray = new Float32Array(positions.length * 3);
-    positions.forEach((pos, i) => {
-      positionArray[i * 3] = pos.x;
-      positionArray[i * 3 + 1] = pos.y;
-      positionArray[i * 3 + 2] = pos.z;
-    });
-    this.geometry.setAttribute(
-      'position',
-      new THREE.BufferAttribute(positionArray, 3)
-    );
-
-    // Size and color attributes based on distance
-    const sizes = new Float32Array(positions.length);
-    const colors = new Float32Array(positions.length * 3);
+    // Instance attributes
+    const instancePositions = new Float32Array(this.config.numBillboards * 3);
+    const instanceSizes = new Float32Array(this.config.numBillboards);
+    const instanceColors = new Float32Array(this.config.numBillboards * 3);
 
     const nearColor = this.normalizeColor(this.config.nearColor);
     const farColor = this.normalizeColor(this.config.farColor);
 
-    // Seeded random for reproducible size/color distribution
+    // Seeded random
     let randomState = this.config.seed;
     const random = (): number => {
       randomState = (randomState + 0x6d2b79f5) | 0;
@@ -208,68 +207,55 @@ export class BillboardLayer {
       return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
     };
 
-    for (let i = 0; i < positions.length; i++) {
-      // Random distance determines both size and color
-      let dist = random();
+    for (let i = 0; i < this.config.numBillboards; i++) {
+      const pos = positions[i];
+      instancePositions[i * 3] = pos.x;
+      instancePositions[i * 3 + 1] = pos.y;
+      instancePositions[i * 3 + 2] = pos.z;
 
-      // Apply HDR power to distance
+      let dist = random();
       dist = Math.pow(dist, this.config.hdrPower);
 
-      // Size is inversely proportional to distance (closer = larger)
-      sizes[i] =
-        this.config.minSize +
-        (this.config.maxSize - this.config.minSize) * (1.0 - dist);
+      instanceSizes[i] = this.config.minSize + (this.config.maxSize - this.config.minSize) * (1.0 - dist);
 
-      // Color interpolation from near to far
       const r = nearColor[0] + dist * (farColor[0] - nearColor[0]);
       const g = nearColor[1] + dist * (farColor[1] - nearColor[1]);
       const b = nearColor[2] + dist * (farColor[2] - nearColor[2]);
 
-      // Apply HDR multiplier
-      colors[i * 3] = r * this.config.hdrMultiplier;
-      colors[i * 3 + 1] = g * this.config.hdrMultiplier;
-      colors[i * 3 + 2] = b * this.config.hdrMultiplier;
+      instanceColors[i * 3] = r * this.config.hdrMultiplier;
+      instanceColors[i * 3 + 1] = g * this.config.hdrMultiplier;
+      instanceColors[i * 3 + 2] = b * this.config.hdrMultiplier;
     }
 
-    this.geometry.setAttribute('size', new THREE.BufferAttribute(sizes, 1));
-    this.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    this.geometry.setAttribute('instancePosition', new THREE.InstancedBufferAttribute(instancePositions, 3));
+    this.geometry.setAttribute('instanceSize', new THREE.InstancedBufferAttribute(instanceSizes, 1));
+    this.geometry.setAttribute('instanceColor', new THREE.InstancedBufferAttribute(instanceColors, 3));
 
-    // Load texture
     this.textureObject = await this.loadTexture();
 
-    // Create shader material
     this.material = new THREE.ShaderMaterial({
-      uniforms: {
-        uTexture: { value: this.textureObject },
-      },
-      vertexShader,
-      fragmentShader,
+      uniforms: { uTexture: { value: this.textureObject } },
+      vertexShader: billboardVertexShader,
+      fragmentShader: billboardFragmentShader,
       transparent: true,
       depthWrite: false,
       blending: THREE.CustomBlending,
       blendSrc: this.config.sourceBlendFactor,
       blendDst: this.config.destBlendFactor,
+      side: THREE.DoubleSide,
     });
 
-    // Create Points object
-    this.points = new THREE.Points(this.geometry, this.material);
-    this.points.visible = this.config.enabled;
+    this.mesh = new THREE.Mesh(this.geometry, this.material);
+    this.mesh.frustumCulled = false;
+    this.mesh.visible = this.config.enabled;
 
-    return this.points;
+    return this.mesh;
   }
 
-  /**
-   * Update configuration parameters
-   *
-   * @param config Partial configuration to update
-   */
   public async update(config: Partial<BillboardLayerConfig>): Promise<void> {
-    // Update the stored config
     Object.assign(this.config, config);
 
-    // If significant changes (numBillboards, seed, size, color, etc.), rebuild
-    if (
-      config.numBillboards !== undefined ||
+    const needsRebuild = config.numBillboards !== undefined ||
       config.seed !== undefined ||
       config.minSize !== undefined ||
       config.maxSize !== undefined ||
@@ -277,83 +263,57 @@ export class BillboardLayer {
       config.farColor !== undefined ||
       config.hdrPower !== undefined ||
       config.hdrMultiplier !== undefined ||
-      config.radius !== undefined
-    ) {
-      // Need to rebuild geometry
+      config.radius !== undefined;
+
+    if (needsRebuild) {
       this.dispose();
       await this.build();
     }
 
-    // Update texture if changed
     if (config.texture !== undefined && this.material) {
       this.textureObject = await this.loadTexture();
       this.material.uniforms.uTexture.value = this.textureObject;
     }
 
-    // Update blending if changed
-    if (
-      (config.sourceBlendFactor !== undefined ||
-        config.destBlendFactor !== undefined) &&
-      this.material
-    ) {
+    if ((config.sourceBlendFactor !== undefined || config.destBlendFactor !== undefined) && this.material) {
       this.material.blendSrc = this.config.sourceBlendFactor;
       this.material.blendDst = this.config.destBlendFactor;
       this.material.needsUpdate = true;
     }
 
-    // Update visibility
-    if (config.enabled !== undefined && this.points) {
-      this.points.visible = this.config.enabled;
+    if (config.enabled !== undefined && this.mesh) {
+      this.mesh.visible = this.config.enabled;
     }
   }
 
-  /**
-   * Get the current configuration
-   */
   public getConfig(): typeof this.config {
     return { ...this.config };
   }
 
-  /**
-   * Get the Points object
-   */
-  public async getMesh(): Promise<THREE.Points> {
-    if (!this.points) {
-      await this.build();
-    }
-    return this.points!;
+  public async getMesh(): Promise<THREE.Mesh> {
+    if (!this.mesh) await this.build();
+    return this.mesh!;
   }
 
-  /**
-   * Set layer visibility
-   */
   public setEnabled(enabled: boolean): void {
     this.config.enabled = enabled;
-    if (this.points) {
-      this.points.visible = enabled;
-    }
+    if (this.mesh) this.mesh.visible = enabled;
   }
 
-  /**
-   * Dispose of all resources
-   */
   public dispose(): void {
     if (this.geometry) {
       this.geometry.dispose();
       this.geometry = null;
     }
-
     if (this.material) {
       this.material.dispose();
       this.material = null;
     }
-
     if (this.textureObject) {
       this.textureObject.dispose();
       this.textureObject = null;
     }
-
-    this.points = null;
+    this.mesh = null;
   }
 }
 
