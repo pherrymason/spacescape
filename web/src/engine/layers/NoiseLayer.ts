@@ -287,15 +287,6 @@ export class NoiseLayer {
       uniforms.outerColor.value.set(...(outerColor as [number, number, number]));
     }
 
-    if (config.offset !== undefined && this.config.noiseType === 'ridged') {
-      (uniforms as any).offset.value = normalizedConfig.offset;
-    }
-
-    // Update radius/scale if changed
-    if (config.radius !== undefined && this.mesh) {
-      this.mesh.scale.setScalar(normalizedConfig.radius);
-    }
-
     // If noise type changed, we need to recreate the material
     if (config.noiseType !== undefined && config.noiseType !== this.config.noiseType) {
       this.config.noiseType = config.noiseType;
@@ -306,6 +297,16 @@ export class NoiseLayer {
       if (this.mesh) {
         this.mesh.material = this.material;
       }
+    }
+
+    // Update offset if it exists (only for ridged noise)
+    if (config.offset !== undefined && this.config.noiseType === 'ridged' && (uniforms as any).offset) {
+      (uniforms as any).offset.value = normalizedConfig.offset;
+    }
+
+    // Update radius/scale if changed
+    if (config.radius !== undefined && this.mesh) {
+      this.mesh.scale.setScalar(normalizedConfig.radius);
     }
   }
 
