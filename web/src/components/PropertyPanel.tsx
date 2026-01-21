@@ -3,6 +3,7 @@ import { useSceneStore } from '../store/sceneStore';
 import type { LayerConfig } from '../store/sceneStore';
 import { useScene } from '../contexts/SceneContext';
 import { ExportDialog } from './ExportDialog';
+import type { ExportFormat } from './ExportDialog';
 import { PresetDialog } from './PresetDialog';
 import type { ScenePreset } from '../presets/scenePresets';
 import { CubicRenderer } from '../engine/CubicRenderer';
@@ -441,6 +442,7 @@ export const PropertyPanel = () => {
     size: number;
     orientation: ExportOrientation;
     filename: string;
+    format: ExportFormat;
   }) => {
     console.log('Export started with options:', options);
 
@@ -455,15 +457,28 @@ export const PropertyPanel = () => {
 
     try {
       console.log('Starting export process...');
-      await renderer.exportAsPNG(scene, {
-        size: options.size,
-        orientation: options.orientation,
-        onProgress: (face, faceName) => {
-          console.log(`Rendering face ${face}/6: ${faceName}`);
-        },
-      }, options.filename);
-      console.log('Export completed successfully');
-      alert('Skybox exported successfully! Check your downloads folder.');
+
+      if (options.format === 'zip') {
+        await renderer.exportAsZip(scene, {
+          size: options.size,
+          orientation: options.orientation,
+          onProgress: (face, faceName) => {
+            console.log(`Rendering face ${face}/6: ${faceName}`);
+          },
+        }, options.filename);
+        console.log('Export completed successfully');
+        alert('Skybox exported successfully! A ZIP file with 6 images has been downloaded.');
+      } else {
+        await renderer.exportAsCross(scene, {
+          size: options.size,
+          orientation: options.orientation,
+          onProgress: (face, faceName) => {
+            console.log(`Rendering face ${face}/6: ${faceName}`);
+          },
+        }, options.filename);
+        console.log('Export completed successfully');
+        alert('Skybox exported successfully! A cross-layout PNG has been downloaded.');
+      }
     } catch (error) {
       console.error('Export failed:', error);
       alert(`Failed to export skybox: ${error instanceof Error ? error.message : 'Unknown error'}`);

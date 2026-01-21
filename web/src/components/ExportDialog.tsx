@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import type { ExportOrientation } from '../engine/CubicRenderer';
 
+export type ExportFormat = 'zip' | 'cross';
+
 interface ExportDialogProps {
   isOpen: boolean;
   onClose: () => void;
@@ -8,13 +10,22 @@ interface ExportDialogProps {
     size: number;
     orientation: ExportOrientation;
     filename: string;
+    format: ExportFormat;
   }) => void;
 }
+
+const orientationDescriptions: Record<ExportOrientation, string> = {
+  ogre: 'Standard OpenGL/DirectX cubemap format. Right-handed coordinate system with +Y pointing up. Face order: +X (right), -X (left), +Y (up), -Y (down), +Z (front), -Z (back). Compatible with Ogre3D, Three.js, WebGL, and most modern engines.',
+  unity: 'Unity\'s left-handed coordinate system with +Y up and +Z forward. Faces may need vertical/horizontal flipping depending on import settings. Face order matches Unity\'s Cubemap inspector layout. Use for Unity 3D projects.',
+  unreal: 'Unreal Engine uses a left-handed Z-up coordinate system. Faces are oriented to match Unreal\'s world space where +Z is up and +X is forward. Compatible with Unreal Engine 4 and 5 cubemap textures.',
+  source: 'Source Engine (Valve) uses a left-handed Y-up coordinate system with specific face rotations. Used in games like Half-Life, Portal, Team Fortress, CS:GO. Faces oriented for Source\'s skybox entity format.',
+};
 
 export const ExportDialog = ({ isOpen, onClose, onExport }: ExportDialogProps) => {
   const [size, setSize] = useState(1024);
   const [orientation, setOrientation] = useState<ExportOrientation>('ogre');
   const [filename, setFilename] = useState('skybox');
+  const [format, setFormat] = useState<ExportFormat>('zip');
   const [isExporting, setIsExporting] = useState(false);
   const [progress, setProgress] = useState({ current: 0, total: 6, face: '' });
 
@@ -25,11 +36,11 @@ export const ExportDialog = ({ isOpen, onClose, onExport }: ExportDialogProps) =
   }
 
   const handleExport = async () => {
-    console.log('ExportDialog: handleExport called with:', { size, orientation, filename });
+    console.log('ExportDialog: handleExport called with:', { size, orientation, filename, format });
     setIsExporting(true);
     try {
       console.log('ExportDialog: Calling onExport callback...');
-      await onExport({ size, orientation, filename });
+      await onExport({ size, orientation, filename, format });
       console.log('ExportDialog: onExport callback completed');
     } catch (error) {
       console.error('ExportDialog: Error in onExport callback:', error);
@@ -46,20 +57,40 @@ export const ExportDialog = ({ isOpen, onClose, onExport }: ExportDialogProps) =
 
         {!isExporting ? (
           <>
+            {/* Export Format */}
+            <div className="mb-4">
+              <label className="block text-sm text-gray-300 mb-2">
+                Export Format
+              </label>
+              <select
+                value={format}
+                onChange={(e) => setFormat(e.target.value as ExportFormat)}
+                className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded text-white"
+              >
+                <option value="zip">ZIP (6 separate files)</option>
+                <option value="cross">Cross Layout (single image)</option>
+              </select>
+              <p className="text-xs text-gray-400 mt-2 leading-relaxed">
+                {format === 'zip'
+                  ? 'Downloads a ZIP file containing 6 PNG images, one for each cube face. Standard format for most engines.'
+                  : 'Downloads a single PNG image with all 6 faces arranged in a cross pattern. Ideal for Raylib, Unity (legacy), and other engines that support cross-layout cubemaps.'}
+              </p>
+            </div>
+
             {/* Resolution */}
             <div className="mb-4">
               <label className="block text-sm text-gray-300 mb-2">
-                Resolution (per face)
+                Resolution {format === 'cross' ? '(per face)' : '(per face)'}
               </label>
               <select
                 value={size}
                 onChange={(e) => setSize(Number(e.target.value))}
                 className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded text-white"
               >
-                <option value={512}>512x512</option>
-                <option value={1024}>1024x1024</option>
-                <option value={2048}>2048x2048</option>
-                <option value={4096}>4096x4096</option>
+                <option value={512}>512x512{format === 'cross' ? ' (final: 2048x1536)' : ''}</option>
+                <option value={1024}>1024x1024{format === 'cross' ? ' (final: 4096x3072)' : ''}</option>
+                <option value={2048}>2048x2048{format === 'cross' ? ' (final: 8192x6144)' : ''}</option>
+                <option value={4096}>4096x4096{format === 'cross' ? ' (final: 16384x12288)' : ''}</option>
               </select>
             </div>
 
@@ -78,6 +109,9 @@ export const ExportDialog = ({ isOpen, onClose, onExport }: ExportDialogProps) =
                 <option value="unreal">Unreal Engine</option>
                 <option value="source">Source Engine</option>
               </select>
+              <p className="text-xs text-gray-400 mt-2 leading-relaxed">
+                {orientationDescriptions[orientation]}
+              </p>
             </div>
 
             {/* Filename */}
@@ -93,17 +127,31 @@ export const ExportDialog = ({ isOpen, onClose, onExport }: ExportDialogProps) =
                 className="w-full px-3 py-2 bg-gray-700 border border-gray-600 rounded text-white"
               />
               <p className="text-xs text-gray-400 mt-1">
-                Files will be named: {filename}_px.png, {filename}_nx.png, etc.
+                {format === 'zip'
+                  ? `ZIP file: ${filename}.zip (contains ${filename}_px.png, ${filename}_nx.png, etc.)`
+                  : `PNG file: ${filename}_cross.png (${size * 4}x${size * 3} pixels)`}
               </p>
             </div>
 
             {/* Format Info */}
             <div className="mb-6 p-3 bg-gray-700 rounded text-xs text-gray-300">
-              <p className="font-semibold mb-1">Export Format:</p>
+              <p className="font-semibold mb-1">
+                {format === 'zip' ? 'ZIP Format:' : 'Cross Layout:'}
+              </p>
               <ul className="list-disc list-inside space-y-0.5">
-                <li>6 separate PNG files (one per cube face)</li>
-                <li>Format: px (right), nx (left), py (up), ny (down), pz (front), nz (back)</li>
-                <li>Files will download sequentially</li>
+                {format === 'zip' ? (
+                  <>
+                    <li>Single ZIP file containing 6 PNG images</li>
+                    <li>Faces: px (right), nx (left), py (up), ny (down), pz (front), nz (back)</li>
+                    <li>Ready to use in game engines and 3D applications</li>
+                  </>
+                ) : (
+                  <>
+                    <li>Single PNG image with 4x3 cross layout</li>
+                    <li>Layout: horizontal faces in center row, vertical faces in columns</li>
+                    <li>Compatible with Raylib, Unity (legacy), and cross-layout loaders</li>
+                  </>
+                )}
               </ul>
             </div>
 

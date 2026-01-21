@@ -6,6 +6,7 @@
  */
 
 import * as THREE from 'three';
+import JSZip from 'jszip';
 
 export type ExportOrientation = 'ogre' | 'unity' | 'unreal' | 'source';
 
@@ -165,16 +166,19 @@ export class CubicRenderer {
   }
 
   /**
-   * Export cube faces as PNG files
+   * Export cube faces as PNG files in a ZIP archive
    */
-  async exportAsPNG(
+  async exportAsZip(
     scene: THREE.Scene,
     options: CubicRenderOptions,
     filenamePrefix: string = 'skybox'
   ): Promise<void> {
     const faces = await this.renderCubic(scene, options);
 
-    // Download each face as PNG
+    // Create a ZIP file
+    const zip = new JSZip();
+
+    // Add each face to the ZIP
     for (const face of faces) {
       const blob = await new Promise<Blob>((resolve) => {
         face.canvas.toBlob((blob) => {
@@ -182,18 +186,89 @@ export class CubicRenderer {
         }, 'image/png');
       });
 
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.download = `${filenamePrefix}_${face.name}.png`;
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-
-      // Small delay between downloads
-      await new Promise(resolve => setTimeout(resolve, 100));
+      // Add the blob to the ZIP with the filename
+      zip.file(`${filenamePrefix}_${face.name}.png`, blob);
     }
+
+    // Generate the ZIP file
+    const zipBlob = await zip.generateAsync({ type: 'blob' });
+
+    // Download the ZIP file
+    const url = URL.createObjectURL(zipBlob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${filenamePrefix}.zip`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+  }
+
+  /**
+   * Export cube faces as a single cross-layout PNG
+   * Layout (4x3 grid):
+   *        [py]
+   *   [nx] [pz] [px] [nz]
+   *        [ny]
+   */
+  async exportAsCross(
+    scene: THREE.Scene,
+    options: CubicRenderOptions,
+    filenamePrefix: string = 'skybox'
+  ): Promise<void> {
+    const faces = await this.renderCubic(scene, options);
+    const faceSize = options.size;
+
+    // Create a canvas for the cross layout (4 faces wide, 3 faces tall)
+    const crossCanvas = document.createElement('canvas');
+    crossCanvas.width = faceSize * 4;
+    crossCanvas.height = faceSize * 3;
+    const ctx = crossCanvas.getContext('2d');
+
+    if (!ctx) {
+      throw new Error('Failed to get 2D context for cross layout canvas');
+    }
+
+    // Map face names to their positions in the cross layout
+    // Cross layout positions (x, y) in face units:
+    const layout: Record<string, { x: number; y: number }> = {
+      py: { x: 1, y: 0 }, // top
+      nx: { x: 0, y: 1 }, // left
+      pz: { x: 1, y: 1 }, // front (center)
+      px: { x: 2, y: 1 }, // right
+      nz: { x: 3, y: 1 }, // back
+      ny: { x: 1, y: 2 }, // bottom
+    };
+
+    // Draw each face onto the cross canvas
+    for (const face of faces) {
+      const pos = layout[face.name];
+      if (pos) {
+        ctx.drawImage(
+          face.canvas,
+          pos.x * faceSize,
+          pos.y * faceSize,
+          faceSize,
+          faceSize
+        );
+      }
+    }
+
+    // Convert to blob and download
+    const blob = await new Promise<Blob>((resolve) => {
+      crossCanvas.toBlob((blob) => {
+        resolve(blob!);
+      }, 'image/png');
+    });
+
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${filenamePrefix}_cross.png`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   }
 
   /**
