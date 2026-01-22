@@ -68,13 +68,14 @@ export class CubicRenderer {
   }> {
     // Standard orientation used by most engines
     // Each face looks outward from the center
+    // Images are flipped horizontally in renderCubic for inside-out viewing
     const faces = [
-      { name: 'px', rotation: new THREE.Euler(0, Math.PI / 2, 0) },        // +X (right)
-      { name: 'nx', rotation: new THREE.Euler(0, -Math.PI / 2, 0) },       // -X (left)
-      { name: 'py', rotation: new THREE.Euler(-Math.PI / 2, 0, 0) },       // +Y (up)
-      { name: 'ny', rotation: new THREE.Euler(Math.PI / 2, 0, 0) },        // -Y (down)
-      { name: 'pz', rotation: new THREE.Euler(0, 0, 0) },                  // +Z (front)
-      { name: 'nz', rotation: new THREE.Euler(0, Math.PI, 0) },            // -Z (back)
+      { name: 'px', rotation: new THREE.Euler(0, Math.PI / 2, 0) },   // +X (right)
+      { name: 'nx', rotation: new THREE.Euler(0, -Math.PI / 2, 0) },  // -X (left)
+      { name: 'py', rotation: new THREE.Euler(-Math.PI / 2, 0, 0) },  // +Y (up)
+      { name: 'ny', rotation: new THREE.Euler(Math.PI / 2, 0, 0) },   // -Y (down)
+      { name: 'pz', rotation: new THREE.Euler(0, 0, 0) },             // +Z (front)
+      { name: 'nz', rotation: new THREE.Euler(0, Math.PI, 0) },       // -Z (back)
     ];
 
     // Different engines may have different conventions
@@ -124,12 +125,28 @@ export class CubicRenderer {
         buffer
       );
 
-      // Flip image vertically (WebGL renders upside down)
+      // Flip image based on face type
+      // - Lateral faces (px, nx, pz, nz): flip vertically and horizontally
+      // - Top/bottom faces (py, ny): flip only horizontally (180° rotation effect)
       const flippedBuffer = new Uint8ClampedArray(size * size * 4);
+      const isTopBottom = face.name === 'py' || face.name === 'ny';
+
       for (let y = 0; y < size; y++) {
         for (let x = 0; x < size; x++) {
           const srcIdx = (y * size + x) * 4;
-          const dstIdx = ((size - 1 - y) * size + x) * 4;
+          let dstX: number, dstY: number;
+
+          if (isTopBottom) {
+            // For top/bottom: flip only horizontally
+            dstX = size - 1 - x;
+            dstY = y;
+          } else {
+            // For lateral faces: flip vertically and horizontally
+            dstX = size - 1 - x;
+            dstY = size - 1 - y;
+          }
+
+          const dstIdx = (dstY * size + dstX) * 4;
           flippedBuffer[dstIdx] = buffer[srcIdx];
           flippedBuffer[dstIdx + 1] = buffer[srcIdx + 1];
           flippedBuffer[dstIdx + 2] = buffer[srcIdx + 2];
@@ -231,19 +248,33 @@ export class CubicRenderer {
 
     // Map face names to their positions in the cross layout
     // Cross layout positions (x, y) in face units:
+    // Note: py and ny are swapped for correct cubemap orientation
     const layout: Record<string, { x: number; y: number }> = {
-      py: { x: 1, y: 0 }, // top
+      ny: { x: 1, y: 0 }, // top (was py)
       nx: { x: 0, y: 1 }, // left
       pz: { x: 1, y: 1 }, // front (center)
       px: { x: 2, y: 1 }, // right
       nz: { x: 3, y: 1 }, // back
-      ny: { x: 1, y: 2 }, // bottom
+      py: { x: 1, y: 2 }, // bottom (was ny)
     };
 
     // Draw each face onto the cross canvas
     for (const face of faces) {
       const pos = layout[face.name];
       if (pos) {
+        const isTopBottom = face.name === 'py' || face.name === 'ny';
+
+        if (isTopBottom) {
+          // Top/bottom: rotate 180° then flip horizontally
+          ctx.save();
+          ctx.translate(pos.x * faceSize + faceSize / 2, pos.y * faceSize + faceSize / 2);
+          ctx.rotate(Math.PI); // 180° rotation
+          ctx.scale(-1, 1);    // flip horizontal
+          ctx.drawImage(face.canvas, -faceSize / 2, -faceSize / 2, faceSize, faceSize);
+          ctx.restore();
+          continue;
+        }
+
         ctx.drawImage(
           face.canvas,
           pos.x * faceSize,
